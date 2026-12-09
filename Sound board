@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>もなたま 知育サウンドボード</title>
+<style>
+  body {
+    background: #141619;
+    color: #e4e7eb;
+    font-family: system-ui, -apple-system, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    height: 100vh;
+    margin: 0;
+    user-select: none;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(2, 180px);
+    gap: 16px;
+  }
+  button {
+    height: 110px;
+    border: none;
+    border-radius: 14px;
+    font-size: 1.15rem;
+    font-weight: bold;
+    cursor: pointer;
+    transition: transform 0.06s, filter 0.1s;
+    color: #fff;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+  }
+  button:active, button.active {
+    transform: scale(0.95);
+    filter: brightness(1.25);
+  }
+  .key-hint {
+    font-size: 0.8rem;
+    opacity: 0.75;
+    font-weight: normal;
+  }
+  .btn-ok { background: #2b8a3e; }
+  .btn-ng { background: #c92a2a; }
+  .btn-calm { background: #1864ab; }
+  .btn-attention { background: #d9480f; }
+  .vol-box {
+    margin-top: 24px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 0.9rem;
+    color: #adb5bd;
+  }
+</style>
+</head>
+<body>
+
+<div class="grid">
+  <button id="btn1" class="btn-ok" onclick="playPingPong()">
+    <span>ピンポン♪</span>
+    <span class="key-hint">[ 1 ] 正解・調和音</span>
+  </button>
+  <button id="btn2" class="btn-ng" onclick="playRandomBuzzer()">
+    <span>ブッ（ランダム）</span>
+    <span class="key-hint">[ 2 ] 不正解・予測不能ノイズ</span>
+  </button>
+  <button id="btn3" class="btn-calm" onclick="playCalmChord()">
+    <span>安心和音</span>
+    <span class="key-hint">[ 3 ] Cメジャー・リラックス</span>
+  </button>
+  <button id="btn4" class="btn-attention" onclick="playChime()">
+    <span>注目ベル</span>
+    <span class="key-hint">[ 4 ] 単音サイン波</span>
+  </button>
+</div>
+
+<div class="vol-box">
+  <label for="vol">マスター音量</label>
+  <input id="vol" type="range" min="0" max="1" step="0.05" value="0.5">
+</div>
+
+<script>
+let ctx = null;
+
+function getCtx() {
+  if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
+  if (ctx.state === 'suspended') ctx.resume();
+  return ctx;
+}
+
+function getMasterGain(c) {
+  const g = c.createGain();
+  g.gain.value = parseFloat(document.getElementById('vol').value);
+  g.connect(c.destination);
+  return g;
+}
+
+// [1] ピンポン音（完全四度 G5 -> C6 の純粋減衰正弦波）
+function playPingPong() {
+  const c = getCtx();
+  const master = getMasterGain(c);
+  const now = c.currentTime;
+
+  const notes = [
+    { freq: 783.99, start: 0.0, dur: 0.35 },
+    { freq: 1046.50, start: 0.22, dur: 0.65 }
+  ];
+
+  notes.forEach(n => {
+    const osc = c.createOscillator();
+    const gain = c.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(n.freq, now + n.start);
+
+    gain.gain.setValueAtTime(0.001, now + n.start);
+    gain.gain.linearRampToValueAtTime(0.6, now + n.start + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + n.start + n.dur);
+
+    osc.connect(gain);
+    gain.connect(master);
+    osc.start(now + n.start);
+    osc.stop(now + n.start + n.dur);
+  });
+}
+
+// [2] ランダム生成ノイズ＋非整数倍ブザー（毎回波形が変わる）
+function playRandomBuzzer() {
+  const c = getCtx();
+  const master = getMasterGain(c);
+  const now = c.currentTime;
+  const dur = 0.35;
+
+  // ホワイトノイズ生成
+  const bufferSize = Math.floor(c.sampleRate * dur);
+  const buffer = c.createBuffer(1, bufferSize, c.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < bufferSize; i++) {
+    data[i] = Math.random() * 2 - 1;
+  }
+
+  const noise = c.createBufferSource();
+  noise.buffer = buffer;
+
+  const noiseGain = c.createGain();
+  noiseGain.gain.setValueAtTime(0.35, now);
+  noiseGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+  // 非調和なランダム周波数2音
+  const f1 = 110 + Math.random() * 240;
+  const f2 = f1 * (1.31 + Math.random() * 0.45); // 整数比を避ける
+
+  [f1, f2].forEach(freq => {
+    const osc = c.createOscillator();
+    const oscGain = c.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(freq, now);
+    oscGain.gain.setValueAtTime(0.2, now);
+    oscGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    osc.connect(oscGain);
+    oscGain.connect(master);
+    osc.start(now);
+    osc.stop(now + dur);
+  });
+
+  noise.connect(noiseGain);
+  noiseGain.connect(master);
+  noise.start(now);
+  noise.stop(now + dur);
+}
+
+// [3] 安心和音（C4 - E4 - G4 の柔らかい減衰和音）
+function playCalmChord() {
+  const c = getCtx();
+  const master = getMasterGain(c);
+  const now = c.currentTime;
+  const dur = 1.4;
+
+  [261.63, 329.63, 392.00].forEach(freq => {
+    const osc = c.createOscillator();
+    const gain = c.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(freq, now);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.25, now + 0.08);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    osc.connect(gain);
+    gain.connect(master);
+    osc.start(now);
+    osc.stop(now + dur);
+  });
+}
+
+// [4] 注目ベル（単音 880Hz）
+function playChime() {
+  const c = getCtx();
+  const master = getMasterGain(c);
+  const now = c.currentTime;
+  const dur = 0.5;
+
+  const osc = c.createOscillator();
+  const gain = c.createGain();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(880.0, now);
+
+  gain.gain.setValueAtTime(0.001, now);
+  gain.gain.linearRampToValueAtTime(0.5, now + 0.01);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+  osc.connect(gain);
+  gain.connect(master);
+  osc.start(now);
+  osc.stop(now + dur);
+}
+
+// キーボードショートカット (1, 2, 3, 4)
+window.addEventListener('keydown', e => {
+  const map = {
+    '1': ['btn1', playPingPong],
+    '2': ['btn2', playRandomBuzzer],
+    '3': ['btn3', playCalmChord],
+    '4': ['btn4', playChime]
+  };
+  if (map[e.key]) {
+    const [id, fn] = map[e.key];
+    const btn = document.getElementById(id);
+    btn.classList.add('active');
+    setTimeout(() => btn.classList.remove('active'), 120);
+    fn();
+  }
+});
+</script>
+</body>
+</html>
